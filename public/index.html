@@ -87,6 +87,16 @@
 
   .scene { font-size: clamp(9px, 3.5vw, 26px); margin: 28px auto 20px; }
 
+  #sleigh {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    font-size: clamp(7px, 1.3vw, 11px);
+    pointer-events: none;
+    will-change: transform;
+  }
+
   #advent { margin: -4px 0 24px; }
   .candles { font-size: clamp(12px, 4.2vw, 26px); }
 
@@ -167,6 +177,7 @@
 </head>
 <body>
 <canvas id="snow" aria-hidden="true"></canvas>
+<pre id="sleigh" aria-hidden="true" hidden></pre>
 
 <main>
   <header>
@@ -448,6 +459,98 @@ const drawScene = () => {
 };
 drawScene();
 if (!reducedMotion) setInterval(drawScene, 700);
+
+/* ---------- tomten flies by ---------- */
+
+// drawn flying to the right, with tomten in profile looking ahead; mirrored for leftward flights
+const SANTA = [
+  "o._",
+  "  \\\\",
+  "  ('>",
+  "\\_\\\\___/",
+  " `----'",
+];
+
+const reindeer = (lead, legs) => [
+  "  \\_/",
+  " __/o" + (lead ? "o" : ">"),
+  "(__)",
+  " " + legs,
+];
+
+const LEGS = ["/\\/\\", "|\\|\\"];
+const TRAIL = 6; // columns of stardust behind the sleigh
+const DEER_X = Array.from({ length: 5 }, (_, i) => TRAIL + 11 + i * 9); // Rudolf leads, last in the list
+
+function santaClass(ch, r, c) {
+  if (r === 0) return c === 0 ? "s" : "r";      // pompom on a hat flapping behind
+  if (r === 2) return c === 2 ? "r" : "s";      // face
+  if (r === 3 && (c === 2 || c === 3)) return "s"; // beard
+  if (r === 4) return "y";                      // runner
+  return "r";
+}
+
+function sleigh(t) {
+  const width = DEER_X.at(-1) + 7;
+  const grid = Array.from({ length: SANTA.length }, () => Array.from({ length: width }, () => [" ", ""]));
+  const stamp = (top, left, rows, cls) => rows.forEach((line, r) => [...line].forEach((ch, c) => {
+    if (ch !== " ") grid[top + r][left + c] = [ch, cls(ch, r, c)];
+  }));
+
+  stamp(0, TRAIL, SANTA, santaClass);
+  DEER_X.forEach((x, i) => {
+    const lead = i === DEER_X.length - 1;
+    stamp(1, x, reindeer(lead, LEGS[(t + i) % 2]), (ch, r, c) => lead && r === 1 && c === 5 ? "x" : "w");
+  });
+
+  // reins from the sleigh to the first reindeer, and on between each pair
+  const reins = (from, to) => { for (let c = from; c < to; c++) grid[3][c] = [c === from ? "." : "-", "sd"]; };
+  reins(TRAIL + 8, DEER_X[0]);
+  DEER_X.slice(1).forEach((x, i) => reins(DEER_X[i] + 4, x));
+
+  // twinkling stardust, denser closer to the sleigh
+  for (let c = 0; c < TRAIL; c++) {
+    for (const r of [3, 4]) {
+      const n = (r * 13 + c * 7 + t * 5) % 11;
+      if (n < 1 + c / 2) grid[r][c] = [n % 3 ? "." : "*", n % 2 ? "sd" : "st"];
+    }
+  }
+
+  return toHtml(grid);
+}
+
+function flyBy() {
+  const el = $("sleigh");
+  const ltr = Math.random() < 0.5;
+  el.innerHTML = sleigh(0);
+  el.hidden = false;
+
+  const w = el.offsetWidth;
+  const top = innerHeight * (0.05 + Math.random() * 0.25);
+  const duration = 8 + Math.random() * 3; // seconds across the screen
+  let elapsed = 0, frameNo = 0, prev = performance.now();
+
+  const step = (now) => {
+    elapsed += Math.min(0.05, (now - prev) / 1000); // no jump after a hidden tab
+    prev = now;
+    const p = elapsed / duration;
+    if (p >= 1) { el.hidden = true; return schedule(10, 25); }
+
+    const legsFrame = Math.floor(elapsed * 5);
+    if (legsFrame !== frameNo) { frameNo = legsFrame; el.innerHTML = sleigh(frameNo); }
+
+    const x = -w + p * (innerWidth + w);
+    const y = top - p * 30 + Math.sin(elapsed * 2.6) * 5; // a gentle climb with some bobbing
+    el.style.transform = ltr
+      ? `translate(${x}px, ${y}px)`
+      : `translate(${innerWidth - w - x}px, ${y}px) scaleX(-1)`;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+const schedule = (min, max) => setTimeout(flyBy, (min + Math.random() * (max - min)) * 1000);
+if (!reducedMotion) schedule(3, 8);
 
 /* ---------- falling ascii snow ---------- */
 
