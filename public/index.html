@@ -87,6 +87,9 @@
 
   .scene { font-size: clamp(9px, 3.5vw, 26px); margin: 28px auto 20px; }
 
+  #advent { margin: -4px 0 24px; }
+  .candles { font-size: clamp(12px, 4.2vw, 26px); }
+
   /* scene colors */
   .w { color: var(--wood); }
   .k { color: var(--brick); }
@@ -173,6 +176,10 @@
   </header>
 
   <pre class="scene" id="scene" role="img" aria-label="ASCII-konst av en snöig timmerstuga mellan två julgranar"></pre>
+
+  <div id="advent" hidden>
+    <pre class="candles" id="candles" aria-hidden="true"></pre>
+  </div>
 
   <section id="home" hidden>
     <p>Årets tomtenissar:</p>
@@ -365,6 +372,11 @@ function scene(t) {
 
   grid.push([...(".-'''-.,_,".repeat(5).slice(0, width))].map((ch) => [ch, "s"]));
 
+  return toHtml(grid);
+}
+
+// grid of [char, class] cells -> <pre> markup with one span per run of same-colored chars
+function toHtml(grid) {
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return grid.map((row) => {
     let html = "", cur = null, buf = "";
@@ -381,8 +393,59 @@ function scene(t) {
   }).join("\n");
 }
 
+/* ---------- advent candles ---------- */
+
+// How many advent candles are lit today: 1-4 during advent, 0 otherwise.
+function litCandles(now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const eve = new Date(today.getFullYear(), 11, 24);
+  // fourth advent is the last Sunday on or before Christmas Eve
+  const sundays = [3, 2, 1, 0].map((w) => new Date(eve.getFullYear(), 11, 24 - eve.getDay() - 7 * w));
+  if (today > eve) return 0;
+  return sundays.filter((d) => d <= today).length;
+}
+
+const CANDLE_X = [2, 8, 14, 20];
+const CANDLE_H = 5;
+
+function candles(lit, t) {
+  const width = 25;
+  const base = CANDLE_H + 2; // two rows above the tallest candle for the flame
+  const grid = Array.from({ length: base + 2 }, () => Array.from({ length: width }, () => [" ", ""]));
+  const put = (r, c, ch, cls) => { grid[r][c] = [ch, cls]; };
+
+  CANDLE_X.forEach((x, i) => {
+    // the first candle has burned longest, so it is the shortest (a Swedish tradition)
+    const h = i < lit ? CANDLE_H - (lit - 1 - i) : CANDLE_H;
+    const top = base - h;
+    for (let r = top; r < base; r++) { put(r, x, "|", "s"); put(r, x + 2, "|", "s"); }
+    if (i < lit) {
+      put(top - 1, x, "(", "g"); put(top - 1, x + 1, "_", "g"); put(top - 1, x + 2, ")", "g");
+      put(top - 2, x + 1, ["(", ")", "'"][(t + i * 2) % 3], "g2");
+    } else {
+      put(top - 1, x + 1, "_", "s");
+      put(top - 2, x + 1, "'", "sd");
+    }
+  });
+
+  // moss and lingonberries on a wooden stand
+  [...(" " + "~o~*~o~~".repeat(3)).slice(0, width)].forEach((ch, c) => {
+    if (ch !== " ") put(base, c, ch, ch === "o" ? "r" : ch === "*" ? "y" : "t");
+  });
+  [..."\\" + "_".repeat(width - 2) + "/"].forEach((ch, c) => put(base + 1, c, ch, "w"));
+
+  return toHtml(grid);
+}
+
+const lit = litCandles();
+$("advent").hidden = !lit;
+
 let tick = 0;
-const drawScene = () => { $("scene").innerHTML = scene(tick++); };
+const drawScene = () => {
+  $("scene").innerHTML = scene(tick);
+  if (lit) $("candles").innerHTML = candles(lit, tick);
+  tick++;
+};
 drawScene();
 if (!reducedMotion) setInterval(drawScene, 700);
 
