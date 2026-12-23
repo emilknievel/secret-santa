@@ -292,9 +292,14 @@ function drawBanner(g) {
   });
 }
 
-// One stocking per person, hung evenly along the mantel
+// One stocking per person, hung evenly along the mantel in this order. Anyone not listed
+// here goes last.
+const STOCKING_ORDER = ["Lollo", "Ulli", "Emil", "Niklas", "Martin", "Phoebe", "Jennie"];
+const stockingPlace = (name) => (STOCKING_ORDER.indexOf(name) + 1) || Infinity;
+
 function drawStockings(g) {
-  const names = data.map((e) => e.giver);
+  const names = data.map((e) => e.giver)
+    .sort((a, b) => stockingPlace(a) < stockingPlace(b) ? -1 : stockingPlace(a) > stockingPlace(b) ? 1 : 0);
   const step = MANTEL.w / names.length;
   names.forEach((name, i) => {
     const width = Math.max(8, name.length + 2);
@@ -844,27 +849,19 @@ function startSound() {
   const limiter = audio.createDynamicsCompressor();
   master.connect(limiter).connect(audio.destination);
 
-  // a low rumble and a soft hiss, both breathing slowly; silent until the wood catches
+  // A low, steady rumble, silent until the wood catches. Anything higher up, or that swells
+  // and fades, sounds like wind howling in the chimney.
   bed = audio.createGain();
   bed.gain.value = 0;
-  bed.connect(master);
-  for (const [type, freq, volume, rate] of [["lowpass", 130, 0.5, 0.13], ["bandpass", 700, 0.035, 0.21]]) {
-    const src = audio.createBufferSource();
-    src.buffer = noise;
-    src.loop = true;
-    const filter = audio.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.value = freq;
-    const gain = audio.createGain();
-    gain.gain.value = volume;
-    const lfo = audio.createOscillator(), depth = audio.createGain();
-    lfo.frequency.value = rate;
-    depth.gain.value = volume * 0.4;
-    lfo.connect(depth).connect(gain.gain);
-    lfo.start();
-    src.connect(filter).connect(gain).connect(bed);
-    src.start();
-  }
+  const rumble = audio.createBufferSource();
+  rumble.buffer = noise;
+  rumble.loop = true;
+  const low = audio.createBiquadFilter();
+  low.type = "lowpass";
+  low.frequency.value = 90;
+  low.Q.value = -3; // no resonance at the cutoff, so no tone
+  rumble.connect(low).connect(bed).connect(master);
+  rumble.start();
 
   let next = audio.currentTime + 0.5;
   setInterval(() => {
@@ -905,7 +902,7 @@ function catchSound() {
   if (!audio) return;
   whoosh(0, { type: "lowpass", from: 180, to: 700, volume: 0.5, attack: 0.5, length: 1.8 });
   bed.gain.setValueAtTime(0, audio.currentTime);
-  bed.gain.linearRampToValueAtTime(1, audio.currentTime + 11);
+  bed.gain.linearRampToValueAtTime(0.3, audio.currentTime + 11);
 }
 
 // One crackle: a very short burst of filtered noise. Big ones are lower and louder.
