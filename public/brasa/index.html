@@ -87,7 +87,7 @@
 </style>
 </head>
 <body>
-<canvas id="room" role="img" aria-label="ASCII-konst av en stuga på julafton: en sprakande brasa med julstrumpor, en julgran med paket, en sovande katt och en adventsljusstake i fönstret"></canvas>
+<canvas id="room" role="img" aria-label="ASCII-konst av en stuga på julafton: en sprakande brasa med julstrumpor, en julgran med paket, en korg med ved och en adventsljusstake i fönstret"></canvas>
 
 <div id="start">
   <h1>God jul!</h1>
@@ -175,7 +175,7 @@ const PANE = { x: 5, y: 4, w: 23, h: 12 };        // window opening
 const FIRE = { x: 49, y: 18, w: 30, h: 8 };       // firebox opening
 const MANTEL = { x: 31, y: 12, w: 66 };
 const TREE = { x: 112, y: 4, h: 20 };             // x is the trunk
-const CAT = { x: 68, y: 27 };
+const BASKET = { x: 30.5, y: 24 };
 const BOWL = { x: 9, y: 20 };
 
 function drawWall(g) {
@@ -403,6 +403,21 @@ function drawRug(g) {
   }
 }
 
+// Firewood within reach of the fire
+function drawBasket(g) {
+  const { x, y } = BASKET;
+  for (const [col, row] of [[2.5, 0], [5.5, 0], [1, 1], [4, 1], [7, 1]]) {
+    box(g, x + col + 0.2, y + row + 0.05, 2.6, 0.95, "#4a2813");
+    put(g, "( )", x + col, y + row, "#a8703f");
+    put(g, "@", x + col + 1, y + row, "#e8b87a");
+  }
+  sprite(g, [
+    "[=========]",
+    "\\#=#=#=#=#/",
+    " \\=#=#=#=/",
+  ], x, y + 2, (ch) => ch === "#" ? "#a87840" : "#e0b06a", "#6b4520");
+}
+
 function buildBackdrop() {
   backdrop = document.createElement("canvas");
   const margin = view.margin; // the picture drifts, so paint a little outside the screen
@@ -411,7 +426,7 @@ function buildBackdrop() {
   const g = backdrop.getContext("2d");
   g.setTransform(view.scale, 0, 0, view.scale, view.x + margin, view.y + margin);
   for (const draw of [drawWall, drawFloor, drawWindow, drawCandlestick, drawBanner, drawClock, drawFireplace,
-    drawStockings, drawRug, drawTable, drawTree, drawPresents]) draw(g);
+    drawStockings, drawRug, drawBasket, drawTable, drawTree, drawPresents]) draw(g);
 }
 
 /* ---------- outside the window ---------- */
@@ -670,46 +685,14 @@ function drawMatch(t) {
 
 /* ---------- small moving things ---------- */
 
-let peek = 0; // seconds left of the cat looking up, after you add a log
-
-function drawCat(t) {
-  const breath = Math.sin(t * 1.1) > 0;
-  const { x, y } = CAT;
-  const swell = breath ? 0 : 0.12;
-  const blob = (cx, cy, rx, ry) => {
-    ctx.beginPath();
-    ctx.ellipse((x + cx) * CW, (y + cy) * CH, rx * CW, ry * CH, 0, 0, Math.PI * 2);
-    ctx.fill();
-  };
-  ctx.fillStyle = "#8a4d22";
-  blob(15, 1.85, 8.6, 1.3 + swell);
-  blob(5, 1.55, 4, 1.05);
-  sprite(ctx, ["  /\\_/\\"], x, y + 0.05, "#ffcf94");
-  sprite(ctx, [peek > 0 ? " ( o.o )" : " ( -.- )"], x, y + 0.9, (ch) => ch === "o" ? "#c8f078" : "#ffcf94");
-  sprite(ctx, ["  \\_^_/", "   (,,)(,,)"], x, y + 1.7, (ch) => ch === "^" ? "#ff9a9c" : "#ffcf94");
-  put(ctx, "_.-----.._", x + 10, y - 0.15 - swell, "#ffcf94");
-  put(ctx, "//  //  //", x + 11.5, y + 0.8 - swell, "#c67a3e"); // tabby stripes
-  put(ctx, ")", x + 23, y + 1.4, "#ffcf94");
-  put(ctx, "(,,________.-'", x + 10.5, y + 2.05, "#ffcf94"); // tail curled around
-}
-
-function drawSnores(t) {
-  if (peek > 0) return;
-  for (let i = 0; i < 3; i++) {
-    const p = (t * 0.22 + i / 3) % 1;
-    ctx.globalAlpha = Math.sin(p * Math.PI) * 0.8;
-    put(ctx, i % 2 ? "z" : "Z", CAT.x + 6 + p * 4 + Math.sin(p * 6) * 0.5, CAT.y - 0.8 - p * 2.6, "#ece6d6", 0.6 + p * 0.3);
-  }
-  ctx.globalAlpha = 1;
-}
+const STEAM = [[BOWL.x + 4, BOWL.y - 1], [BOWL.x + 6, BOWL.y - 1], [BOWL.x + 15.5, BOWL.y - 1]];
 
 function drawSteam(t) {
-  for (let i = 0; i < 4; i++) {
-    const p = (t * 0.16 + i / 4) % 1;
-    const cx = i % 2 ? BOWL.x + 15.5 : BOWL.x + 4 + i;
+  STEAM.forEach(([x, y], i) => {
+    const p = (t * 0.16 + i * 0.37) % 1;
     ctx.globalAlpha = Math.sin(p * Math.PI) * 0.45;
-    put(ctx, Math.floor(t + i) % 2 ? "(" : ")", cx + Math.sin(p * 7 + i) * 0.6, BOWL.y - 1 - p * 2.2, "#f4f7ff", 0.8);
-  }
+    put(ctx, Math.floor(t + i) % 2 ? "(" : ")", x + Math.sin(p * 7 + i) * 0.6, y - p * 2.2, "#f4f7ff", 0.8);
+  });
   ctx.globalAlpha = 1;
 }
 
@@ -800,7 +783,6 @@ function frame(now) {
 
   if (lit) ignite(dt);
   boost *= Math.exp(-dt / 4);
-  peek -= dt;
   sinceBurn += dt;
   if (sinceBurn > 0.055) { sinceBurn = 0; burn(clock); }
   if (!reducedMotion && Math.random() < dt * level * (1.2 + boost * 14)) spark();
@@ -817,7 +799,6 @@ function frame(now) {
   ctx.setTransform(1, 0, 0, 1, dx * view.scale, dy * view.scale);
   ctx.drawImage(backdrop, -view.margin, -view.margin);
   ctx.restore();
-  drawCat(clock);
   drawShadows();
   drawFire(clock, dt);
   drawFirelight();
@@ -825,7 +806,6 @@ function frame(now) {
   drawLights(clock);
   drawTime();
   drawSteam(clock);
-  drawSnores(clock);
 }
 
 /* ---------- sound ---------- */
@@ -940,7 +920,6 @@ function toggleSound() {
 function addLog() {
   if (level < 0.5) return; // let it catch first
   boost = 1;
-  peek = 5;
   if (!reducedMotion) for (let i = 0; i < 30; i++) setTimeout(spark, rand(0, 900));
   if (audio) for (let i = 0; i < 26; i++) snap(audio.currentTime + 0.02 + Math.random() ** 2 * 2, i < 4);
 }
