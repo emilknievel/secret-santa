@@ -34,6 +34,21 @@ npm run serve   # http://localhost:8000
 
 ES modules need a real HTTP server, so opening `index.html` directly from disk won't work.
 
+## Fireplace for the TV
+
+`/brasa/` is a full-screen ASCII living room with a crackling fire, to have on the TV while
+opening presents. The stockings carry the names from `public/data.js`; no matches are shown.
+
+Apple TV has no browser, so mirror a Mac or iPhone to it with AirPlay (Screen Mirroring),
+open the page and press "tänd brasan". On an iPhone, turn it sideways; adding the page to the
+home screen first gets rid of the browser bars. The page keeps the screen awake.
+
+| Key          | Action               |
+| ------------ | -------------------- |
+| `Space`, `V` | put a log on         |
+| `M`          | sound on/off         |
+| `F`          | full screen on/off   |
+
 ## Deploy
 
 `public/` is plain static files, so any static host works. The included `compose.yaml`

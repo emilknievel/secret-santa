@@ -1,0 +1,1012 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<!-- opened from the iPhone home screen, the page runs without browser bars -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Brasan">
+<meta name="theme-color" content="#0a0e1c">
+<title>Brasan i stugan</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
+<style>
+  @font-face {
+    font-family: "VT323";
+    src: url("../fonts/vt323.woff2") format("woff2");
+    font-display: block;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0e1c; }
+
+  body {
+    color: #ece6d6;
+    font-family: "VT323", ui-monospace, Menlo, Consolas, monospace;
+    font-size: clamp(20px, 2.4vw, 46px);
+    line-height: 1.2;
+    text-align: center;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  body.idle { cursor: none; }
+
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+  #start {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    background: radial-gradient(ellipse 60% 60% at 50% 50%, rgba(10, 14, 28, .9), rgba(10, 14, 28, .45));
+    transition: opacity 1.2s ease-out;
+  }
+  #start.gone { opacity: 0; pointer-events: none; }
+
+  h1 {
+    margin: 0 0 .25em;
+    font-weight: normal;
+    font-size: clamp(56px, 9vw, 170px);
+    line-height: .9;
+    letter-spacing: .04em;
+    color: #e5484d;
+    text-shadow: 0 0 18px rgba(229, 72, 77, .45), 4px 4px 0 #4a1316;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: .3em .5em;
+    cursor: inherit;
+  }
+  body:not(.idle) button { cursor: pointer; }
+  button:hover, button:focus-visible { color: #f5c451; text-shadow: 0 0 10px rgba(245, 196, 81, .6); outline: none; }
+  button:focus-visible { outline: 1px dashed #f5c451; outline-offset: 2px; }
+  #light { font-size: 1.5em; color: #f5c451; }
+
+  .hint { color: #9aa1bf; margin: .6em 1em 0; text-wrap: balance; }
+  .turn { display: none; }
+  @media (orientation: portrait) { .turn { display: block; } }
+
+  #controls {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 1.2em 1em calc(.5em + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, rgba(10, 14, 28, .9));
+    transition: opacity .6s;
+  }
+  body.idle #controls { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="room" role="img" aria-label="ASCII-konst av en stuga på julafton: en sprakande brasa med julstrumpor, en julgran med paket, en sovande katt och en adventsljusstake i fönstret"></canvas>
+
+<div id="start">
+  <h1>God jul!</h1>
+  <div><button id="light" type="button">[ tänd brasan ]</button></div>
+  <p class="hint turn">Vänd på telefonen för en större brasa.</p>
+</div>
+
+<div id="controls" hidden>
+  <button id="log" type="button">[ lägg på ved ]</button>
+  <button id="mute" type="button">[ ljud av ]</button>
+  <button id="full" type="button">[ helskärm ]</button>
+</div>
+
+<script type="module">
+import data from "../data.js";
+
+const $ = (id) => document.getElementById(id);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------- the character grid ---------- */
+
+// The room is drawn on a 128x32 grid, which is exactly 16:9. On other shapes the wall and
+// floor continue past the edges. All coordinates below are in columns and rows.
+const COLS = 128, ROWS = 32;
+const CW = 15, CH = 33.75, FONT = CW / 0.4; // VT323 glyphs are 0.4em wide
+
+const canvas = $("room");
+const ctx = canvas.getContext("2d");
+let backdrop = null;                      // everything that never moves, drawn once per resize
+let view = { scale: 1, x: 0, y: 0, margin: 0 };      // grid -> canvas pixels
+let area = { x0: 0, y0: 0, x1: 0, y1: 0 }; // visible part of the grid, in unscaled pixels
+
+const rand = (min, max) => min + Math.random() * (max - min);
+const clamp = (v, min = 0, max = 1) => Math.min(max, Math.max(min, v));
+// stable pseudo-random number in 0-1 for a grid cell
+const hash = (a, b = 0) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+
+function put(g, str, col, row, color, size = 1) {
+  g.font = `${FONT * size}px VT323, monospace`;
+  g.fillStyle = color;
+  g.fillText(str, col * CW, (row + 0.82 * size) * CH);
+}
+
+const box = (g, col, row, w, h, color) => {
+  g.fillStyle = color;
+  g.fillRect(col * CW, row * CH, w * CW, h * CH);
+};
+
+// Draws lines of text. `color` is a color, or a function (char, row, col) -> color.
+// With `fill`, each line hides what is behind it, from its first to its last character.
+function sprite(g, lines, col, row, color, fill) {
+  lines.forEach((line, r) => {
+    const from = line.search(/\S/);
+    if (from < 0) return;
+    if (fill) box(g, col + from, row + r, line.trimEnd().length - from, 1, fill);
+    if (typeof color === "string") return put(g, line, col, row + r, color);
+    [...line].forEach((ch, c) => { if (ch !== " ") put(g, ch, col + c, row + r, color(ch, r, c)); });
+  });
+}
+
+// Soft round light, pre-rendered once per color because there are a lot of them.
+const glows = new Map();
+function glow(col, row, radius, color, alpha) {
+  if (!glows.has(color)) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, `rgba(${color}, 1)`);
+    grad.addColorStop(0.35, `rgba(${color}, .35)`);
+    grad.addColorStop(1, `rgba(${color}, 0)`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    glows.set(color, c);
+  }
+  ctx.globalAlpha = clamp(alpha);
+  ctx.drawImage(glows.get(color), (col + 0.5) * CW - radius, (row + 0.5) * CH - radius, radius * 2, radius * 2);
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- the parts of the room ---------- */
+
+const FLOOR = 26;
+const PANE = { x: 5, y: 4, w: 23, h: 12 };        // window opening
+const FIRE = { x: 49, y: 18, w: 30, h: 8 };       // firebox opening
+const MANTEL = { x: 31, y: 12, w: 66 };
+const TREE = { x: 112, y: 4, h: 20 };             // x is the trunk
+const CAT = { x: 68, y: 27 };
+const BOWL = { x: 9, y: 20 };
+
+function drawWall(g) {
+  const { x0, x1, y0 } = area;
+  g.fillStyle = "#6b4428";
+  g.fillRect(x0, y0, x1 - x0, FLOOR * CH - y0);
+  const c0 = Math.floor(x0 / CW), c1 = Math.ceil(x1 / CW);
+  // timber logs, two rows each
+  for (let r = Math.floor(y0 / CH / 2) * 2; r < FLOOR; r += 2) {
+    g.fillStyle = "#74492b";
+    g.fillRect(x0, r * CH, x1 - x0, CH * 0.8);
+    for (let c = c0; c < c1; c++) {
+      put(g, "_", c, r + 1, "#40271a");
+      const h = hash(c, r);
+      if (h < 0.05) put(g, "-", c, r, "#5a3821");
+      else if (h > 0.992) put(g, "@", c, r, "#55341f");
+    }
+  }
+}
+
+function drawFloor(g) {
+  const { x0, x1, y1 } = area;
+  g.fillStyle = "#4f3220";
+  g.fillRect(x0, FLOOR * CH, x1 - x0, y1 - FLOOR * CH);
+  const c0 = Math.floor(x0 / CW), c1 = Math.ceil(x1 / CW);
+  for (let c = c0; c < c1; c++) put(g, "=", c, FLOOR - 1, "#8a5a36");
+  for (let r = FLOOR; r < y1 / CH; r++) {
+    for (let c = c0; c < c1; c++) {
+      put(g, (c + r * 11) % 26 === 0 ? "|" : "_", c, r, "#33200f");
+    }
+  }
+}
+
+function drawWindow(g) {
+  const { x, y, w, h } = PANE;
+  g.clearRect(x * CW, y * CH, w * CW, h * CH); // the view is painted behind this hole
+  const wood = "#d9cdb8";
+  box(g, x - 2, y - 1, w + 4, 1, "#8d7f6b");
+  box(g, x - 2, y, 2, h, "#8d7f6b");
+  box(g, x + w, y, 2, h, "#8d7f6b");
+  box(g, x - 3, y + h, w + 6, 1, "#a3947d");
+  put(g, "." + "=".repeat(w + 2) + ".", x - 2, y - 1, wood);
+  for (let r = y; r < y + h; r++) { put(g, "||", x - 2, r, wood); put(g, "||", x + w, r, wood); }
+  put(g, "[" + "_".repeat(w + 4) + "]", x - 3, y + h, "#f0e6d2");
+  // glazing bars, stopping at the candlestick so it stays readable
+  for (let r = y; r < y + 5; r++) put(g, "|", x + 11, r, wood);
+  put(g, "=".repeat(11) + "+" + "=".repeat(11), x, y + 5, wood);
+}
+
+// Electric advent candlestick: seven candles in a peak
+const CANDLES = [0, 1, 2, 3, 2, 1, 0].map((lift, i) => ({ x: PANE.x + 2 + i * 3, y: PANE.y + 8 - lift }));
+
+function drawCandlestick(g) {
+  const foot = PANE.y + PANE.h - 1;
+  CANDLES.forEach(({ x, y }, i) => {
+    box(g, x + 0.25, y + 1, 0.5, 1, "#fff6e0");
+    box(g, x - 0.5, y + 2, 2, foot - y - 2, "#a3242a");
+    for (let r = y + 2; r < foot; r++) put(g, "|", x, r, "#ff9a9c");
+    if (i < 6) box(g, x, Math.max(y, CANDLES[i + 1].y) + 2, 3, 0.35, "#a3242a");
+  });
+  box(g, PANE.x + 1, foot, 21, 1, "#a3242a");
+  put(g, "[" + "=".repeat(19) + "]", PANE.x + 1, foot, "#ff9a9c");
+}
+
+function drawFireplace(g) {
+  const top = MANTEL.y + 1;
+  const chimney = { x: 37, w: 54 };
+  box(g, chimney.x, top, chimney.w, FLOOR - top, "#7d3b2d");
+  for (let r = top; r < FLOOR; r++) {
+    for (let c = 0; c < chimney.w; c++) {
+      const joint = (c + (r % 2) * 3) % 6 === 0;
+      put(g, joint ? "|" : "_", chimney.x + c, r, "#4c2018");
+    }
+  }
+  // soot-black opening with a stone frame
+  const { x, y, w, h } = FIRE;
+  box(g, x - 2, y - 1, w + 4, h + 1, "#8b8578");
+  put(g, "." + "[__]".repeat(8) + ".", x - 2, y - 1, "#4b473f");
+  for (let r = y; r < y + h; r++) {
+    put(g, r % 2 ? "[]" : "][", x - 2, r, "#4b473f");
+    put(g, r % 2 ? "[]" : "][", x + w, r, "#4b473f");
+  }
+  box(g, x, y, w, h, "#0d0605");
+  // hearth stone
+  box(g, x - 7, FLOOR, w + 14, 1, "#8b8578");
+  put(g, "[" + "____|".repeat(8) + "__]", x - 7, FLOOR, "#4b473f");
+  // mantel shelf
+  box(g, MANTEL.x, MANTEL.y, MANTEL.w, 1, "#9c6538");
+  put(g, "[" + "=".repeat(MANTEL.w - 2) + "]", MANTEL.x, MANTEL.y, "#d79a5c");
+}
+
+const LETTERS = [..."GOD JUL"];
+const PENNANT = { x: 41, y: 1.4, step: 7 };
+const sag = (col) => Math.sin(clamp((col - PENNANT.x + 3) / 54) * Math.PI) * 1.5; // the string hangs down a bit
+
+function drawBanner(g) {
+  for (let c = PENNANT.x - 3; c <= PENNANT.x + 51; c++) put(g, "-", c, PENNANT.y - 0.55 + sag(c + 0.5), "#d8cba8");
+  LETTERS.forEach((ch, i) => {
+    if (ch === " ") return;
+    const x = PENNANT.x + i * PENNANT.step, y = PENNANT.y + sag(x + 3);
+    const [fill, edge] = i % 2 ? ["#2c7a45", "#7fd596"] : ["#b3282e", "#ff8a8d"];
+    g.fillStyle = fill;
+    g.beginPath();
+    g.moveTo(x * CW, y * CH);
+    g.lineTo((x + 6) * CW, y * CH);
+    g.lineTo((x + 6) * CW, (y + 2.1) * CH);
+    g.lineTo((x + 3) * CW, (y + 3.3) * CH);
+    g.lineTo(x * CW, (y + 2.1) * CH);
+    g.fill();
+    put(g, "|", x - 0.2, y, edge); put(g, "|", x + 5.2, y, edge);
+    put(g, "|", x - 0.2, y + 1, edge); put(g, "|", x + 5.2, y + 1, edge);
+    put(g, "\\", x + 1, y + 2, edge); put(g, "/", x + 4, y + 2, edge);
+    put(g, ch, x + 2.1, y + 0.1, "#fff6e0", 1.8);
+  });
+}
+
+// One stocking per person, hung evenly along the mantel
+function drawStockings(g) {
+  const names = data.map((e) => e.giver);
+  const step = MANTEL.w / names.length;
+  names.forEach((name, i) => {
+    const width = Math.max(8, name.length + 2);
+    const x = MANTEL.x + Math.round(step * (i + 0.5) - width / 2);
+    const y = MANTEL.y + 1;
+    const pad = width - 2 - name.length;
+    const left = " ".repeat(Math.floor(pad / 2));
+    const [fill, knit, edge] = i % 2 ? ["#256b3c", "#4fb06a", "#8fe0a5"] : ["#a3242a", "#e5484d", "#ff9a9c"];
+    box(g, x, y, width, 1, "#ece6d6");
+    put(g, `[${(left + name).padEnd(width - 2)}]`, x, y, "#3a1512");
+    sprite(g, [
+      " |.*.*|",
+      " |*.*.|",
+      " |.*.*'-.",
+      " '------'",
+    ], x, y + 1, (ch) => ".*".includes(ch) ? knit : edge, fill);
+  });
+}
+
+function drawClock(g) {
+  sprite(g, [
+    "  .-------.",
+    " /         \\",
+    " |         |",
+    "/___________\\",
+  ], 57, 8, "#d79a5c", "#4a2c18");
+}
+
+// row (0 = top) -> half width of the tree
+const treeHalf = (r) => Math.round(1 + (r % 5) * 1.35 + Math.floor(r / 5) * 2.4);
+
+const BULBS = [];
+for (let r = 1; r < TREE.h; r++) {
+  const half = treeHalf(r);
+  for (let c = -half + 1; c < half; c++) {
+    const near = BULBS.some((b) => Math.abs(b.y - TREE.y - r) < 2 && Math.abs(b.x - TREE.x - c) < 4);
+    if (!near && hash(r + 3, c + 40) < 0.24) {
+      BULBS.push({ x: TREE.x + c, y: TREE.y + r, hue: Math.floor(hash(c, r) * 4), phase: hash(r, c) * 6.28 });
+    }
+  }
+}
+
+function drawTree(g) {
+  box(g, TREE.x - 1, TREE.y + TREE.h, 3, 3, "#5b3a22");
+  for (let r = 0; r < 3; r++) put(g, "|||", TREE.x - 1, TREE.y + TREE.h + r, "#8a5a36");
+  for (let r = 0; r < TREE.h; r++) {
+    const half = treeHalf(r);
+    box(g, TREE.x - half, TREE.y + r, half * 2 + 1, 1, "#123d22");
+    for (let c = -half; c <= half; c++) {
+      const h = hash(c + 7, r);
+      const ch = c === -half ? "/" : c === half ? "\\" : "^\"'^,^.^"[Math.floor(h * 8)];
+      put(g, ch, TREE.x + c, TREE.y + r, h > 0.6 ? "#4fb06a" : h > 0.3 ? "#37894f" : "#276b3b");
+    }
+  }
+}
+
+// back row first, so the front presents overlap it
+const PRESENTS = [
+  { x: 98, y: 24, w: 9, h: 4, paper: "#28508f", ribbon: "#f5c451" },
+  { x: 116, y: 23, w: 10, h: 5, paper: "#a3242a", ribbon: "#f4f7ff" },
+  { x: 107, y: 25, w: 8, h: 4, paper: "#8a5a2b", ribbon: "#e5484d" },
+  { x: 101, y: 27, w: 7, h: 3, paper: "#256b3c", ribbon: "#f5c451" },
+  { x: 113, y: 27, w: 9, h: 3, paper: "#6d3f8c", ribbon: "#9fe3b4" },
+];
+const visibleBulbs = BULBS.filter((b) => !PRESENTS.some((p) => b.x >= p.x - 1 && b.x <= p.x + p.w && b.y >= p.y - 1));
+
+function drawPresents(g) {
+  for (const { x, y, w, h, paper, ribbon } of PRESENTS) {
+    const mid = Math.floor(w / 2);
+    box(g, x, y, w, h, paper);
+    for (let r = 0; r < h; r++) {
+      put(g, "|", x, y + r, "#0006"); put(g, "|", x + w - 1, y + r, "#0006");
+      for (let c = 1; c < w - 1; c++) if ((c + r * 2) % 4 === 0) put(g, ".", x + c, y + r, "#fff5");
+      put(g, "||", x + mid - 0.5, y + r, ribbon);
+    }
+    put(g, "=".repeat(w), x, y + Math.floor(h / 2) - 0.25, ribbon);
+    put(g, "_".repeat(w), x, y + h - 1, "#0008");
+    put(g, "(\\/)", x + mid - 1.5, y - 0.85, ribbon);
+  }
+}
+
+// A bowl of porridge for tomten, as tradition demands
+function drawTable(g) {
+  const { x, y } = BOWL;
+  sprite(g, ["(_________)", " \\_______/"], x, y, (ch, r) => r ? "#79b8ff" : "#fff6e0", "#36507a");
+  sprite(g, ["    .o."], x, y - 0.35, "#a0522d"); // cinnamon and an almond
+  sprite(g, ["|  |)", "|__|"], x + 14, y, "#ff9a9c", "#7a1f24");
+  box(g, 5, y + 2, 25, 1, "#9c6538");
+  put(g, "[" + "=".repeat(23) + "]", 5, y + 2, "#d79a5c");
+  for (let r = y + 3; r < 29; r++) {
+    box(g, 7, r, 2, 1, "#7a4d2a"); box(g, 26, r, 2, 1, "#7a4d2a");
+    put(g, "||", 7, r, "#b07a45"); put(g, "||", 26, r, "#b07a45");
+  }
+}
+
+function drawRug(g) {
+  for (let r = 0; r < 3; r++) {
+    const x = 42 - r, w = 44 + r * 2;
+    box(g, x, 28 + r, w, 1, r === 1 ? "#8c2026" : "#74191f");
+    put(g, "{" + "<>--".repeat(20).slice(0, w - 2) + "}", x, 28 + r, r === 1 ? "#f5c451" : "#d6787b");
+  }
+}
+
+function buildBackdrop() {
+  backdrop = document.createElement("canvas");
+  const margin = view.margin; // the picture drifts, so paint a little outside the screen
+  backdrop.width = canvas.width + margin * 2;
+  backdrop.height = canvas.height + margin * 2;
+  const g = backdrop.getContext("2d");
+  g.setTransform(view.scale, 0, 0, view.scale, view.x + margin, view.y + margin);
+  for (const draw of [drawWall, drawFloor, drawWindow, drawCandlestick, drawBanner, drawClock, drawFireplace,
+    drawStockings, drawRug, drawTable, drawTree, drawPresents]) draw(g);
+}
+
+/* ---------- outside the window ---------- */
+
+const flakes = Array.from({ length: 70 }, () => ({
+  x: rand(0, PANE.w), y: rand(0, PANE.h), z: Math.random(), phase: rand(0, 6.28),
+}));
+
+const FAR_SLEIGH = [
+  "             \\/   \\/   \\/",
+  " \\_o__..--(_)'-(_)'-(_)*",
+  "  `--'     /\\   /\\   /\\",
+];
+let sleighAt = 25, sleighX = null; // seconds until the next flight, and its position
+
+function drawView(t, dt) {
+  const { x, y, w, h } = PANE;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x * CW, y * CH, w * CW, h * CH);
+  ctx.clip();
+  const sky = ctx.createLinearGradient(0, y * CH, 0, (y + h) * CH);
+  sky.addColorStop(0, "#0a0e1c");
+  sky.addColorStop(1, "#1f3060");
+  ctx.fillStyle = sky;
+  ctx.fillRect(x * CW, y * CH, w * CW, h * CH);
+
+  for (let i = 0; i < 16; i++) {
+    const on = Math.sin(t * 0.8 + i * 2.4) > -0.6;
+    put(ctx, on ? "." : "+", x + hash(i, 5) * w, y + hash(i, 9) * 6, on ? "#7d84a3" : "#f4f7ff", 0.6);
+  }
+  put(ctx, "(", x + 17.5, y + 0.4, "#fff6d0", 1.8);
+
+  // snowy hills with a neighbour who is still up
+  ctx.fillStyle = "#5a6c9c";
+  ctx.beginPath();
+  ctx.moveTo(x * CW, (y + h) * CH);
+  for (let c = 0; c <= w; c += 0.5) ctx.lineTo((x + c) * CW, (y + 9.2 + Math.cos(c * 0.3) * 0.7) * CH);
+  ctx.lineTo((x + w) * CW, (y + h) * CH);
+  ctx.fill();
+  sprite(ctx, ["  __", " /__\\", " |#_|"], x + 18, y + 6.8, (ch) => ch === "#" ? "#ffc861" : "#4a2b1c", "#2b1a12");
+  sprite(ctx, [" ^", "/^\\", "/^\\"], x + 0.5, y + 7, "#2a5a3c", "#16301f");
+
+  if (!reducedMotion) {
+    sleighAt -= dt;
+    if (sleighAt < 0 && sleighX === null) sleighX = -14;
+    if (sleighX !== null) {
+      sleighX += dt * 2.6;
+      const sy = y + 3.2 - sleighX * 0.06 + Math.sin(t * 2) * 0.1;
+      FAR_SLEIGH.forEach((line, r) => {
+        const shown = r === 2 && Math.floor(t * 5) % 2 ? line.replaceAll("/\\", "||") : line;
+        [...shown].forEach((ch, c) => {
+          if (ch === " ") return;
+          const color = ch === "*" ? "#ff5a5f" : c < 7 ? (ch === "o" ? "#ffd9b8" : "#ff7a7e") : c < 10 ? "#d8cba8" : "#d79a5c";
+          put(ctx, ch, x + sleighX + c * 0.5, sy + r * 0.48, color, 0.5);
+        });
+      });
+      if (sleighX > w + 1) { sleighX = null; sleighAt = rand(60, 150); }
+    }
+  }
+
+  for (const f of flakes) {
+    if (!reducedMotion) {
+      f.y += dt * (0.5 + f.z * 0.9);
+      f.phase += dt;
+      f.x += Math.sin(f.phase) * dt * 0.5;
+      if (f.y > h) { f.y = -1; f.x = rand(0, w); }
+    }
+    ctx.globalAlpha = 0.35 + f.z * 0.6;
+    put(ctx, f.z > 0.6 ? "*" : ".", x + f.x, y + f.y, "#f4f7ff", 0.5 + f.z * 0.35);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+/* ---------- the fire ---------- */
+
+// Classic "Doom fire": heat enters at the bottom and cools as it rises. Runs at twice the
+// resolution of the room grid.
+const FW = FIRE.w * 2, FH = FIRE.h * 2 + 2; // the two extra rows are hidden behind the logs
+let heat = new Float32Array(FW * FH);
+const HEAT_CHARS = " .,:;*+xo%#&@";
+const heatmap = document.createElement("canvas"); // one pixel per cell, scaled up as a soft glow
+heatmap.width = FW; heatmap.height = FH;
+const heatCtx = heatmap.getContext("2d");
+const heatPixels = heatCtx.createImageData(FW, FH);
+
+const RAMP = [[0, 20, 4, 2], [0.2, 110, 16, 6], [0.42, 214, 62, 14], [0.65, 255, 142, 32], [0.85, 255, 208, 92], [1, 255, 246, 208]];
+const heatColor = (v) => {
+  const i = Math.max(1, RAMP.findIndex(([stop]) => stop >= v));
+  const [a, ...from] = RAMP[i - 1], [b, ...to] = RAMP[i];
+  return from.map((n, k) => Math.round(n + (to[k] - n) * (v - a) / (b - a)));
+};
+const HEAT_COLORS = Array.from({ length: 33 }, (_, i) => heatColor(i / 32));
+
+let lit = false; // someone has pressed the button
+let caught = -1; // seconds since the wood caught fire, negative before that
+let level = 0;   // 0 = cold, 1 = burning steadily
+let boost = 0;   // extra flames after a new log
+let flicker = 0; // smoothed brightness of the fire, lights the room
+
+const smooth = (v) => { v = clamp(v); return v * v * (3 - 2 * v); };
+
+// How well the fire has taken hold at a column of the firebox. It starts as a small flame
+// at the match, almost goes out, and then spreads along the logs.
+const KINDLING = 8.5;
+function hold(col) {
+  const away = Math.max(0, Math.abs(col - KINDLING) - 1.8);
+  const age = caught - (away && 2.8 + away / 3);
+  if (age <= 0) return 0;
+  const doubt = 0.35 * Math.exp(-(((caught - 2.3) / 0.5) ** 2));
+  return (0.72 * smooth(age / 0.9) + 0.28 * smooth((age - 2.5) / 4)) * (1 - doubt);
+}
+
+function burn(t) {
+  const next = new Float32Array(FW * FH);
+  for (let x = 0; x < FW; x++) {
+    // a few wandering tongues, tallest in the middle
+    const d = (x / (FW - 1) - 0.5) * 2;
+    const shape = 1 - Math.abs(d) ** 4;
+    const tongues = 0.86 + 0.2 * Math.sin(x * 0.35 + t * 1.3) + 0.16 * Math.sin(x * 0.17 - t * 0.9) + 0.12 * Math.sin(x * 0.8 + t * 3.1);
+    next[(FH - 1) * FW + x] = clamp(shape * tongues * (0.85 + Math.random() * 0.5) * (1 + boost * 0.5)) * hold(x / 2);
+  }
+  const cooling = 0.098 - boost * 0.03;
+  for (let y = 0; y < FH - 1; y++) {
+    for (let x = 0; x < FW; x++) {
+      const from = clamp(x + Math.floor(Math.random() * 3) - 1, 0, FW - 1);
+      const below = heat[(y + 1) * FW + from] * 0.7 + heat[(y + 1) * FW + x] * 0.3;
+      next[y * FW + x] = Math.max(0, below - Math.random() * cooling);
+    }
+  }
+  heat = next;
+  let sum = 0;
+  for (let i = 0; i < heat.length; i++) {
+    sum += heat[i];
+    const [r, g, b] = HEAT_COLORS[Math.round(clamp(heat[i]) * 32)];
+    heatPixels.data.set([r, g, b, clamp(heat[i] * 1.6) * 255], i * 4);
+  }
+  heatCtx.putImageData(heatPixels, 0, 0);
+  const now = clamp(sum / heat.length * 2.4, 0, 1.25);
+  flicker += (now - flicker) * (reducedMotion ? 0.03 : 0.3);
+}
+
+const LOGS = [
+  { x: 10, y: 5.9, text: "(@)=-==_=-(" },
+  { x: 4, y: 7, text: "(@)==_=-==-=(" },
+  { x: 15, y: 7, text: "(@)=-==_==-=(" },
+];
+
+const sparks = [];
+const spark = () => sparks.push({ x: rand(8, FIRE.w - 8), y: FIRE.h - 1.5, vx: rand(-1.4, 1.4), vy: rand(-7, -3), age: 0, life: rand(0.6, 1.7) });
+
+function drawFire(t, dt) {
+  const { x, y, w, h } = FIRE;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x * CW, y * CH, w * CW, h * CH);
+  ctx.clip();
+  ctx.globalAlpha = 0.6;
+  ctx.drawImage(heatmap, x * CW, y * CH, w * CW, (FH / 2) * CH);
+  ctx.globalAlpha = 1;
+
+  for (let r = 0; r < FH; r++) {
+    for (let c = 0; c < FW; c++) {
+      const v = clamp(heat[r * FW + c]);
+      const ch = HEAT_CHARS[Math.min(HEAT_CHARS.length - 1, Math.floor(v * HEAT_CHARS.length * 1.15))];
+      if (ch !== " ") put(ctx, ch, x + c / 2, y + r / 2, `rgb(${HEAT_COLORS[Math.min(32, Math.round(v * 32) + 3)]})`, 0.55);
+    }
+  }
+
+  for (const log of LOGS) {
+    box(ctx, x + log.x + 0.4, y + log.y + 0.1, log.text.length - 0.8, 0.85, "#2a140a");
+    [...log.text].forEach((ch, i) => {
+      // embers crawl along the underside of the logs
+      const ember = hold(log.x + i) * clamp(0.5 + 0.5 * Math.sin(i * 1.9 + log.x + t * 0.9) + 0.2 * Math.sin(t * 2.3 + i));
+      const on = "=-_".includes(ch) ? ember : ember * 0.35;
+      put(ctx, ch, x + log.x + i, y + log.y, `rgb(${Math.round(110 + on * 145)}, ${Math.round(66 + on * 60)}, ${Math.round(38 - on * 14)})`);
+    });
+  }
+
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i];
+    s.age += dt;
+    if (s.age > s.life) { sparks.splice(i, 1); continue; }
+    s.x += (s.vx + Math.sin(s.age * 9 + s.vy) * 1.5) * dt;
+    s.y += s.vy * dt * 0.6;
+    ctx.globalAlpha = 1 - s.age / s.life;
+    put(ctx, s.age < s.life / 2 ? "*" : ".", x + s.x, y + s.y, "#ffd58a", 0.5);
+  }
+  ctx.restore();
+}
+
+/* ---------- lighting it ---------- */
+
+// The match, as [seconds, column, row] of its head within the firebox
+const MATCH_PATH = [[1, 1, 1.6], [1.7, 3, 1.8], [1.95, 9, 3], [3.2, 9.4, 2.9], [4.5, KINDLING, 6.1], [6.1, KINDLING, 6.2], [7, 1, 4]];
+const STRIKE = 1.7, FLARE = 1.95, CATCH = 5.2;
+let ignition = 0;  // seconds since the button was pressed
+let matchLight = 0;
+
+function ignite(dt) {
+  const before = ignition;
+  ignition += dt;
+  const passed = (at) => before < at && ignition >= at;
+  if (passed(STRIKE)) strikeSound();
+  if (passed(CATCH)) { caught = 0; catchSound(); }
+  if (caught >= 0) caught += dt;
+  level = smooth(caught / 11);
+  if (passed(CATCH + 9)) { $("controls").hidden = false; wake(); } // show the buttons once it burns
+
+  const burning = ignition > FLARE && ignition < 6.9;
+  const target = burning ? 0.7 + 1.1 * Math.exp(-(ignition - FLARE) * 3.5) + rand(-0.08, 0.08) : 0;
+  matchLight += (target - matchLight) * Math.min(1, dt * 14);
+}
+
+function drawMatch(t) {
+  const end = MATCH_PATH.findIndex(([at]) => at > ignition);
+  if (end > 0) {
+    const [t0, x0, y0] = MATCH_PATH[end - 1], [t1, x1, y1] = MATCH_PATH[end];
+    const k = smooth((ignition - t0) / (t1 - t0));
+    const x = FIRE.x + x0 + (x1 - x0) * k, y = FIRE.y + y0 + (y1 - y0) * k;
+    ctx.globalAlpha = Math.min(1, (ignition - 1) * 3, (7 - ignition) * 2);
+    put(ctx, "-------", x - 7, y, "#e8c78c");
+    put(ctx, "o", x, y, ignition < FLARE ? "#e5484d" : "#5a2f1c");
+    if (ignition > STRIKE && ignition < FLARE + 0.25) {
+      for (let i = 0; i < 7; i++) put(ctx, "*", x + rand(-2, 3), y + rand(-1, 0.8), "#ffe9b0", 0.5);
+    }
+    if (matchLight > 0.05) {
+      const sway = Math.sin(t * 7) * 0.12;
+      const size = 0.7 + matchLight * 0.4;
+      put(ctx, ")", x + sway, y - 0.6 * size, "#ff9a3c", size);
+      put(ctx, "(", x - 0.25 + sway, y - 0.6 * size, "#ff9a3c", size);
+      put(ctx, "'", x + sway * 2, y - 0.75 * size, "#fff0b0", size);
+      ctx.globalCompositeOperation = "lighter";
+      glow(x, y - 0.4, 90 + matchLight * 60, "255, 180, 90", matchLight * 0.6);
+      glow(x, y - 0.4, 520, "255, 140, 60", matchLight * 0.16);
+      ctx.globalCompositeOperation = "source-over";
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (caught > 0) { // the first flame is too small to light the room, but it does glow
+    ctx.globalCompositeOperation = "lighter";
+    glow(FIRE.x + KINDLING, FIRE.y + 6, 260, "255, 130, 50", hold(KINDLING) * 0.4 * smooth((9 - caught) / 5));
+    ctx.globalCompositeOperation = "source-over";
+  }
+  // smoke while the kindling makes up its mind
+  if (caught > 0 && caught < 7) {
+    for (let i = 0; i < 5; i++) {
+      const p = (caught * 0.4 + i / 5) % 1;
+      ctx.globalAlpha = Math.sin(p * Math.PI) * 0.5 * smooth(caught) * smooth((7 - caught) / 3);
+      put(ctx, i % 2 ? "(" : ")", FIRE.x + KINDLING + Math.sin(p * 6 + i) * 1.2, FIRE.y + 5 - p * 5, "#a9a4a0", 0.8);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+/* ---------- small moving things ---------- */
+
+let peek = 0; // seconds left of the cat looking up, after you add a log
+
+function drawCat(t) {
+  const breath = Math.sin(t * 1.1) > 0;
+  const { x, y } = CAT;
+  const swell = breath ? 0 : 0.12;
+  const blob = (cx, cy, rx, ry) => {
+    ctx.beginPath();
+    ctx.ellipse((x + cx) * CW, (y + cy) * CH, rx * CW, ry * CH, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  ctx.fillStyle = "#8a4d22";
+  blob(15, 1.85, 8.6, 1.3 + swell);
+  blob(5, 1.55, 4, 1.05);
+  sprite(ctx, ["  /\\_/\\"], x, y + 0.05, "#ffcf94");
+  sprite(ctx, [peek > 0 ? " ( o.o )" : " ( -.- )"], x, y + 0.9, (ch) => ch === "o" ? "#c8f078" : "#ffcf94");
+  sprite(ctx, ["  \\_^_/", "   (,,)(,,)"], x, y + 1.7, (ch) => ch === "^" ? "#ff9a9c" : "#ffcf94");
+  put(ctx, "_.-----.._", x + 10, y - 0.15 - swell, "#ffcf94");
+  put(ctx, "//  //  //", x + 11.5, y + 0.8 - swell, "#c67a3e"); // tabby stripes
+  put(ctx, ")", x + 23, y + 1.4, "#ffcf94");
+  put(ctx, "(,,________.-'", x + 10.5, y + 2.05, "#ffcf94"); // tail curled around
+}
+
+function drawSnores(t) {
+  if (peek > 0) return;
+  for (let i = 0; i < 3; i++) {
+    const p = (t * 0.22 + i / 3) % 1;
+    ctx.globalAlpha = Math.sin(p * Math.PI) * 0.8;
+    put(ctx, i % 2 ? "z" : "Z", CAT.x + 6 + p * 4 + Math.sin(p * 6) * 0.5, CAT.y - 0.8 - p * 2.6, "#ece6d6", 0.6 + p * 0.3);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawSteam(t) {
+  for (let i = 0; i < 4; i++) {
+    const p = (t * 0.16 + i / 4) % 1;
+    const cx = i % 2 ? BOWL.x + 15.5 : BOWL.x + 4 + i;
+    ctx.globalAlpha = Math.sin(p * Math.PI) * 0.45;
+    put(ctx, Math.floor(t + i) % 2 ? "(" : ")", cx + Math.sin(p * 7 + i) * 0.6, BOWL.y - 1 - p * 2.2, "#f4f7ff", 0.8);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawTime() {
+  const now = new Date();
+  const time = now.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+  put(ctx, time, 59.4, 9.15, "#ffc861", 1.6);
+}
+
+const BULB_COLORS = [["#ff6b6f", "255, 80, 84"], ["#ffd76a", "255, 200, 90"], ["#8cc4ff", "110, 175, 255"], ["#ffb36b", "255, 150, 70"]];
+
+function drawLights(t) {
+  const twinkle = (phase, speed = 1) => reducedMotion ? 0.8 : 0.62 + 0.38 * Math.sin(t * speed + phase);
+
+  for (const b of visibleBulbs) put(ctx, "o", b.x, b.y, BULB_COLORS[b.hue][0]);
+  put(ctx, "\\|/", TREE.x - 1, TREE.y - 2.3, "#fff0b0");
+  put(ctx, "--*--", TREE.x - 2, TREE.y - 1.6, "#fff0b0");
+  put(ctx, "/|\\", TREE.x - 1, TREE.y - 0.9, "#fff0b0");
+  for (const { x, y } of CANDLES) put(ctx, "'", x, y + 0.3, "#fff6d0", 1.1);
+
+  ctx.globalCompositeOperation = "lighter";
+  for (const b of visibleBulbs) glow(b.x, b.y, 44, BULB_COLORS[b.hue][1], twinkle(b.phase, 1.4) * 0.6);
+  glow(TREE.x, TREE.y - 1.6, 130, "255, 214, 120", twinkle(0, 0.7) * 0.65);
+  for (const { x, y } of CANDLES) glow(x, y + 0.2, 42, "255, 196, 110", 0.75);
+  glow(CANDLES[3].x, CANDLES[3].y + 2, 260, "255, 170, 90", 0.22);
+  glow(TREE.x, TREE.y + 11, 420, "255, 180, 100", 0.12);
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/* ---------- light and shadow ---------- */
+
+function drawShadows() {
+  const light = Math.max(flicker, matchLight * 0.16);
+  const cx = (FIRE.x + FIRE.w / 2) * CW, cy = (FIRE.y + 5) * CH;
+  const { x0, y0, x1, y1 } = area;
+  const shade = (near, far, k) => near.map((n, i) => Math.round(clamp((far[i] + (n - far[i]) * k) / 255) * 255));
+  const dark = [70, 76, 120];
+  const grad = ctx.createRadialGradient(cx, cy, 60, cx, cy, 1150);
+  grad.addColorStop(0, `rgb(${shade([255, 240, 214], dark, light)})`);
+  grad.addColorStop(0.4, `rgb(${shade([255, 214, 172], dark, light)})`);
+  grad.addColorStop(1, `rgb(${shade([190, 158, 150], dark, light)})`);
+  // the window is lit by its own candles and the moon, so leave it out
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.rect(PANE.x * CW, PANE.y * CH, PANE.w * CW, PANE.h * CH);
+  ctx.clip("evenodd");
+  ctx.globalCompositeOperation = "multiply";
+  ctx.fillStyle = grad;
+  ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.restore();
+}
+
+function drawFirelight() {
+  ctx.globalCompositeOperation = "lighter";
+  const cx = FIRE.x + FIRE.w / 2 - 0.5;
+  glow(cx, FIRE.y + 5, 900, "255, 120, 40", flicker * 0.26);
+  glow(cx, FIRE.y + 6, 380, "255, 150, 60", flicker * 0.32);
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/* ---------- main loop ---------- */
+
+function resize() {
+  // enough pixels for a sharp picture on a 4K TV without wearing out the phone sending it
+  const dpr = Math.min(devicePixelRatio || 1, 2560 / innerWidth);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  const scale = Math.min(canvas.width / (COLS * CW), canvas.height / (ROWS * CH));
+  view = { scale, x: (canvas.width - COLS * CW * scale) / 2, y: (canvas.height - ROWS * CH * scale) / 2, margin: Math.ceil(10 * scale) };
+  area = {
+    x0: -view.x / scale - 20,
+    y0: -view.y / scale - 20,
+    x1: (canvas.width - view.x) / scale + 20,
+    y1: (canvas.height - view.y) / scale + 20,
+  };
+  buildBackdrop();
+}
+
+let last = 0, clock = 0, sinceBurn = 0;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - last < 30) return; // about 30 fps is plenty and keeps AirPlay smooth
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  clock += dt;
+
+  if (lit) ignite(dt);
+  boost *= Math.exp(-dt / 4);
+  peek -= dt;
+  sinceBurn += dt;
+  if (sinceBurn > 0.055) { sinceBurn = 0; burn(clock); }
+  if (!reducedMotion && Math.random() < dt * level * (1.2 + boost * 14)) spark();
+
+  // the whole picture wanders a few pixels over some minutes, to spare OLED screens
+  const dx = Math.sin(clock / 47) * 7, dy = Math.sin(clock / 61) * 7;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#0a0e1c";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.x + dx * view.scale, view.y + dy * view.scale);
+
+  drawView(clock, dt);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, dx * view.scale, dy * view.scale);
+  ctx.drawImage(backdrop, -view.margin, -view.margin);
+  ctx.restore();
+  drawCat(clock);
+  drawShadows();
+  drawFire(clock, dt);
+  drawFirelight();
+  if (lit) drawMatch(clock);
+  drawLights(clock);
+  drawTime();
+  drawSteam(clock);
+  drawSnores(clock);
+}
+
+/* ---------- sound ---------- */
+
+// The crackle is synthesized, so there is no audio file and no loop to get tired of.
+let audio = null, master = null, bed = null, noise = null;
+
+function startSound() {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
+  // otherwise the iPhone's silent switch would mute the fire
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  audio = new Audio();
+  audio.resume();
+
+  noise = audio.createBuffer(1, audio.sampleRate * 5, audio.sampleRate);
+  const samples = noise.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+
+  master = audio.createGain();
+  const limiter = audio.createDynamicsCompressor();
+  master.connect(limiter).connect(audio.destination);
+
+  // a low rumble and a soft hiss, both breathing slowly; silent until the wood catches
+  bed = audio.createGain();
+  bed.gain.value = 0;
+  bed.connect(master);
+  for (const [type, freq, volume, rate] of [["lowpass", 130, 0.5, 0.13], ["bandpass", 700, 0.035, 0.21]]) {
+    const src = audio.createBufferSource();
+    src.buffer = noise;
+    src.loop = true;
+    const filter = audio.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = freq;
+    const gain = audio.createGain();
+    gain.gain.value = volume;
+    const lfo = audio.createOscillator(), depth = audio.createGain();
+    lfo.frequency.value = rate;
+    depth.gain.value = volume * 0.4;
+    lfo.connect(depth).connect(gain.gain);
+    lfo.start();
+    src.connect(filter).connect(gain).connect(bed);
+    src.start();
+  }
+
+  let next = audio.currentTime + 0.5;
+  setInterval(() => {
+    if (caught < 0) return;
+    if (next < audio.currentTime) next = audio.currentTime; // just lit, or after a pause
+    while (next < audio.currentTime + 1.5) {
+      snap(next, Math.random() < 0.06);
+      // crackles come in little clusters
+      next += Math.random() < 0.6 ? rand(0.01, 0.09) : rand(0.15, 0.8) / (0.3 + 0.7 * level);
+    }
+  }, 400);
+}
+
+// A breath of noise that sweeps between two frequencies
+function whoosh(delay, { type, from, to, volume, attack, length }) {
+  const at = audio.currentTime + delay;
+  const src = audio.createBufferSource();
+  src.buffer = noise;
+  const filter = audio.createBiquadFilter();
+  filter.type = type;
+  filter.frequency.setValueAtTime(from, at);
+  filter.frequency.exponentialRampToValueAtTime(to, at + length);
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(0.001, at);
+  gain.gain.exponentialRampToValueAtTime(volume, at + attack);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + length);
+  src.connect(filter).connect(gain).connect(master);
+  src.start(at, rand(0, 2), length + 0.05);
+}
+
+function strikeSound() {
+  if (!audio) return;
+  whoosh(0, { type: "bandpass", from: 2200, to: 4800, volume: 0.7, attack: 0.2, length: 0.28 }); // scratch
+  whoosh(FLARE - STRIKE, { type: "bandpass", from: 3000, to: 900, volume: 0.55, attack: 0.05, length: 1.1 }); // flare
+}
+
+function catchSound() {
+  if (!audio) return;
+  whoosh(0, { type: "lowpass", from: 180, to: 700, volume: 0.5, attack: 0.5, length: 1.8 });
+  bed.gain.setValueAtTime(0, audio.currentTime);
+  bed.gain.linearRampToValueAtTime(1, audio.currentTime + 11);
+}
+
+// One crackle: a very short burst of filtered noise. Big ones are lower and louder.
+function snap(at, big) {
+  const src = audio.createBufferSource();
+  src.buffer = noise;
+  const filter = audio.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.value = big ? rand(500, 1400) : rand(1500, 6000);
+  filter.Q.value = big ? 1.5 : 2.5;
+  const pan = audio.createStereoPanner ? audio.createStereoPanner() : audio.createGain();
+  if (pan.pan) pan.pan.value = rand(-0.5, 0.5);
+  const gain = audio.createGain();
+  const length = big ? rand(0.04, 0.1) : rand(0.006, 0.03);
+  const volume = big ? rand(1.2, 2.4) : 0.12 + Math.random() ** 3 * 1.5;
+  gain.gain.setValueAtTime(volume, at);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + length);
+  src.connect(filter).connect(gain).connect(pan).connect(master);
+  src.start(at, rand(0, 4), length + 0.02);
+}
+
+/* ---------- controls ---------- */
+
+let muted = false;
+
+function toggleSound() {
+  if (!audio) return;
+  muted = !muted;
+  audio.resume();
+  master.gain.cancelScheduledValues(audio.currentTime);
+  master.gain.setTargetAtTime(muted ? 0 : 1, audio.currentTime, 0.2);
+  $("mute").textContent = muted ? "[ ljud på ]" : "[ ljud av ]";
+}
+
+function addLog() {
+  if (level < 0.5) return; // let it catch first
+  boost = 1;
+  peek = 5;
+  if (!reducedMotion) for (let i = 0; i < 30; i++) setTimeout(spark, rand(0, 900));
+  if (audio) for (let i = 0; i < 26; i++) snap(audio.currentTime + 0.02 + Math.random() ** 2 * 2, i < 4);
+}
+
+const root = document.documentElement;
+const goFull = root.requestFullscreen || root.webkitRequestFullscreen; // missing on some iPhones
+function toggleFull(on) {
+  const isFull = document.fullscreenElement || document.webkitFullscreenElement;
+  const change = on ?? !isFull ? goFull?.call(root) : (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+  change?.catch?.(() => {});
+}
+
+// Keep the screen on. The lock is dropped whenever the page is hidden, so ask again.
+const stayAwake = () => navigator.wakeLock?.request("screen").catch(() => {});
+document.addEventListener("visibilitychange", () => {
+  if (!lit || document.hidden) return;
+  stayAwake();
+  audio?.resume();
+});
+
+let idleTimer;
+function wake() {
+  document.body.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    document.activeElement?.blur();
+    document.body.classList.add("idle");
+  }, 4000);
+}
+
+function light() {
+  if (lit) return;
+  lit = true;
+  $("start").classList.add("gone");
+  $("start").inert = true;
+  startSound();
+  stayAwake();
+  toggleFull(true);
+  for (const type of ["pointermove", "pointerdown", "keydown"]) addEventListener(type, wake);
+  wake();
+}
+
+$("light").onclick = light;
+$("log").onclick = addLog;
+$("mute").onclick = toggleSound;
+$("full").onclick = () => toggleFull();
+$("full").hidden = !goFull;
+
+addEventListener("keydown", (e) => {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  const onButton = e.target.closest?.("button");
+  if ([" ", "Enter"].includes(e.key) && onButton) return; // the button handles it
+  const key = e.key.toLowerCase();
+  if (!lit) { if (key === " " || key === "enter") light(); return; }
+  if (key === " " || key === "v") addLog();
+  if (key === "m") toggleSound();
+  if (key === "f") toggleFull();
+});
+
+await document.fonts.load(`${FONT}px VT323`).catch(() => {});
+addEventListener("resize", resize);
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
