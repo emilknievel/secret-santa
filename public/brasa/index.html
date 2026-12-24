@@ -319,13 +319,36 @@ function drawStockings(g) {
   });
 }
 
+// Draws text centered on a point given in unscaled pixels, optionally rotated
+function putAt(g, str, x, y, color, size = 1, angle = 0) {
+  g.save();
+  g.translate(x, y);
+  g.rotate(angle);
+  put(g, str, -str.length * size / 2, -size / 2, color, size);
+  g.restore();
+}
+
+// A round clock on the mantel. The hands move, so they are drawn in drawHands.
+const DIAL = { x: 64 * CW, y: 8.65 * CH, r: 82, rim: 100 }; // unscaled pixels
+const onDial = (turn, r) => [DIAL.x + Math.sin(turn * 2 * Math.PI) * r, DIAL.y - Math.cos(turn * 2 * Math.PI) * r];
+
 function drawClock(g) {
-  sprite(g, [
-    "  .-------.",
-    " /         \\",
-    " |         |",
-    "/___________\\",
-  ], 57, 8, "#d79a5c", "#4a2c18");
+  const { x, y, r, rim } = DIAL;
+  const disc = (radius, color) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.arc(x, y, radius, 0, 2 * Math.PI);
+    g.fill();
+  };
+  box(g, 58, MANTEL.y - 1, 12, 1, "#4a2c18");
+  put(g, "/" + "_".repeat(10) + "\\", 58, MANTEL.y - 1, "#d79a5c");
+  disc(rim, "#6b3f20");
+  for (let i = 0; i < 44; i++) putAt(g, "=", ...onDial(i / 44, (r + rim) / 2), "#d79a5c", 0.8, i / 44 * 2 * Math.PI);
+  disc(r, "#f0e6d2");
+  for (let i = 0; i < 12; i++) {
+    if (i % 3) putAt(g, "*", ...onDial(i / 12, r - 13), "#7a4d2a", 0.6);
+    else putAt(g, String(i || 12), ...onDial(i / 12, r - 17), "#3a1512", 0.95);
+  }
 }
 
 // row (0 = top) -> half width of the tree
@@ -696,10 +719,22 @@ function drawSteam(t) {
   ctx.globalAlpha = 1;
 }
 
-function drawTime() {
+function drawHands() {
   const now = new Date();
-  const time = now.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
-  put(ctx, time, 59.4, 9.15, "#ffc861", 1.6);
+  const minutes = now.getMinutes() + now.getSeconds() / 60;
+  const hand = (turn, length, width, color) => {
+    const [x, y] = onDial(turn, length);
+    const [tailX, tailY] = onDial(turn, -10);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+  hand((now.getHours() % 12 + minutes / 60) / 12, 40, 9, "#3a1512");
+  hand(minutes / 60, 66, 5, "#a3242a");
+  putAt(ctx, "@", DIAL.x, DIAL.y, "#d79a5c", 0.7);
 }
 
 const BULB_COLORS = [["#ff6b6f", "255, 80, 84"], ["#ffd76a", "255, 200, 90"], ["#8cc4ff", "110, 175, 255"], ["#ffb36b", "255, 150, 70"]];
@@ -799,12 +834,12 @@ function frame(now) {
   ctx.setTransform(1, 0, 0, 1, dx * view.scale, dy * view.scale);
   ctx.drawImage(backdrop, -view.margin, -view.margin);
   ctx.restore();
+  drawHands();
   drawShadows();
   drawFire(clock, dt);
   drawFirelight();
   if (lit) drawMatch(clock);
   drawLights(clock);
-  drawTime();
   drawSteam(clock);
 }
 
