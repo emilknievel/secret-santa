@@ -764,11 +764,12 @@ function drawShadows() {
   const cx = (FIRE.x + FIRE.w / 2) * CW, cy = (FIRE.y + 5) * CH;
   const { x0, y0, x1, y1 } = area;
   const shade = (near, far, k) => near.map((n, i) => Math.round(clamp((far[i] + (n - far[i]) * k) / 255) * 255));
-  const dark = [70, 76, 120];
+  // moonlight blue while the fireplace is cold, ember brown once the fire has taken hold
+  const dark = [70, 76, 120].map((n, i) => n + ([84, 54, 34][i] - n) * level);
   const grad = ctx.createRadialGradient(cx, cy, 60, cx, cy, 1150);
-  grad.addColorStop(0, `rgb(${shade([255, 226, 190], dark, light)})`);
-  grad.addColorStop(0.4, `rgb(${shade([186, 140, 106], dark, light)})`);
-  grad.addColorStop(1, `rgb(${shade([84, 64, 74], dark, light)})`);
+  grad.addColorStop(0, `rgb(${shade([255, 220, 170], dark, light)})`);
+  grad.addColorStop(0.4, `rgb(${shade([204, 142, 88], dark, light)})`);
+  grad.addColorStop(1, `rgb(${shade([108, 68, 42], dark, light)})`);
   // the window is lit by its own candles and the moon, so leave it out
   ctx.save();
   ctx.beginPath();
@@ -784,7 +785,7 @@ function drawShadows() {
 function drawFirelight() {
   ctx.globalCompositeOperation = "lighter";
   const cx = FIRE.x + FIRE.w / 2 - 0.5;
-  glow(cx, FIRE.y + 5, 900, "255, 120, 40", flicker * 0.18);
+  glow(cx, FIRE.y + 5, 900, "255, 120, 40", flicker * 0.22);
   glow(cx, FIRE.y + 6, 380, "255, 150, 60", flicker * 0.32);
   ctx.globalCompositeOperation = "source-over";
 }
